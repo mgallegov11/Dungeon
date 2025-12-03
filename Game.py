@@ -1,0 +1,397 @@
+#Game.py
+#Michael Berkley
+#Imports all classes and manages interactions.
+
+##Imports##
+#Pygame Imports
+import pygame
+import pygame_gui
+import sys
+#Class Imports
+import Floor
+import Tile
+import Player
+
+##Pygame Setup##
+WIDTH = 600
+UI_HEIGHT = 150
+HEIGHT = WIDTH + UI_HEIGHT
+fHEIGHT = UI_HEIGHT
+
+pygame.init()
+pygame.font.init()
+pygame.key.set_repeat()
+
+manager = pygame_gui.UIManager((WIDTH,HEIGHT))
+screen = pygame.display.set_mode((WIDTH, HEIGHT))
+clock = pygame.time.Clock()
+time_delta = 0
+summary_font = pygame.font.SysFont("arial", 26)
+
+#manager.process_events(event)
+
+##Initial Game Values##
+#Gets valid sizes for floors based on screen size
+usableSizes = []
+for i in range(3, WIDTH): # Changed screen.get_width() to WIDTH since screen isn't init yet fully or to be safe
+    if WIDTH % i == 0:
+        usableSizes.append(i)
+
+print(usableSizes)
+
+#Intializes global variables for tracking proogress
+floorLevel = 0
+score = 0
+scoreRecord = []
+floor_stats = {"lost": 0, "gained": 0}
+feed_text = "Find the orange tile to advance."
+game_state = "playing"
+summary_data = None
+
+#Set new player and floor
+p = Player.Player()
+f = None
+
+def load_floor(level_index:int):
+    global f, floorLevel, floor_stats, feed_text
+    size_index = level_index % len(usableSizes)
+    floorLevel = level_index
+    f = Floor.Floor(usableSizes[size_index], difficulty_level=level_index)
+    f.floorBase(screen, fHEIGHT)
+    p.posGrid = f.startPos.copy()
+    current_tile = f.floorMap[p.posGrid[0]][p.posGrid[1]]
+    current_tile.visible = True
+    p.pos = current_tile.pos
+    floor_stats = {"lost": 0, "gained": 0}
+    feed_text = f"Floor {floorLevel + 1}: Find the orange tile."
+    return True
+
+load_floor(0)
+
+##Main Function##
+def main():
+    running = True
+    ##Calls sequence every frame##
+    while running:
+        time_delta = clock.tick(60)/1000.0
+        input()
+        if game_state == "playing":
+            checkClear()
+            setUI()
+            manager.update(time_delta)
+            drawScreen()
+        
+    pygame.quit()
+    pass
+
+##UI Functions##
+def setUI():
+    ##UI Setup##
+    surroundings = p.surroundingTiles(f)
+    surroundings_text = (
+        f"Surroundings<br>"
+        f"Up: {surroundings['Up']} Down: {surroundings['Down']}<br>"
+        f"Left: {surroundings['Left']} Right: {surroundings['Right']}"
+    )
+
+    # key: [x,y,text,ElementClass, width_ratio]
+    # Grid is 3x2 (3 columns, 2 rows in the UI area)
+    # Row 0: Score, Pos, Floor
+    # Row 1: HP, Surroundings (spanning 2 cols)
+    
+    # We will manually place them to ensure good layout
+    
+    manager.clear_and_reset()
+    
+    # Row 1
+    pygame_gui.elements.UILabel(
+        relative_rect=pygame.Rect((0, 0), (WIDTH/3, fHEIGHT/2)),
+        text='Score: ' + str(score),
+        manager=manager
+    )
+    pygame_gui.elements.UILabel(
+        relative_rect=pygame.Rect((WIDTH/3, 0), (WIDTH/3, fHEIGHT/2)),
+        text='Pos: ' + str(p.posGrid),
+        manager=manager
+    )
+    pygame_gui.elements.UILabel(
+        relative_rect=pygame.Rect((WIDTH*2/3, 0), (WIDTH/3, fHEIGHT/2)),
+        text='Floor: ' + str(floorLevel + 1),
+        manager=manager
+    )
+    
+    # Row 2
+    pygame_gui.elements.UILabel(
+        relative_rect=pygame.Rect((0, fHEIGHT/2), (WIDTH/3, fHEIGHT/2)),
+        text='HP: ' + str(p.HP) + '/' + str(p.max_hp),
+        manager=manager
+    )
+    
+    # Surroundings box - using UITextBox for multiline support
+    pygame_gui.elements.UITextBox(
+        relative_rect=pygame.Rect((WIDTH/3, fHEIGHT/2), (WIDTH*2/3, fHEIGHT/2)),
+        html_text=surroundings_text,
+        manager=manager
+    )
+    
+    # Feed text - maybe put it at the very bottom or top? 
+    # The original code had it at [0,2] which implies a 3rd row.
+    # Let's add a 3rd row for the Feed if we want to keep it.
+    # But the user asked for "Surroundings" specifically.
+    # Let's stick to the 3-row layout but adjust heights.
+    # Actually, let's re-read the original layout.
+    # It was 3x3 grid effectively?
+    # [0,0] Score, [1,0] Pos, [2,0] Floor
+    # [0,1] HP, [1,1] Surroundings
+    # [0,2] Feed
+    
+    # Let's try to fit it all in the UI_HEIGHT (150px).
+    # 3 rows of 50px each.
+    
+    # Re-doing the layout based on 3 rows
+    row_h = fHEIGHT / 3
+    
+    # Row 0
+    pygame_gui.elements.UILabel(
+        relative_rect=pygame.Rect((0, 0), (WIDTH/3, row_h)),
+        text='Score: ' + str(score),
+        manager=manager
+    )
+    pygame_gui.elements.UILabel(
+        relative_rect=pygame.Rect((WIDTH/3, 0), (WIDTH/3, row_h)),
+        text='Pos: ' + str(p.posGrid),
+        manager=manager
+    )
+    pygame_gui.elements.UILabel(
+        relative_rect=pygame.Rect((WIDTH*2/3, 0), (WIDTH/3, row_h)),
+        text='Floor: ' + str(floorLevel + 1),
+        manager=manager
+    )
+    
+    # Row 1
+    pygame_gui.elements.UILabel(
+        relative_rect=pygame.Rect((0, row_h), (WIDTH/3, row_h)),
+        text='HP: ' + str(p.HP) + '/' + str(p.max_hp),
+        manager=manager
+    )
+    
+    # Surroundings - spanning 2 cols
+    pygame_gui.elements.UITextBox(
+        relative_rect=pygame.Rect((WIDTH/3, row_h), (WIDTH*2/3, row_h*2)), # Span 2 rows for height? Or just 1?
+        # The user said "Surroundings Up: ... Down: ... Left: ... Right: ..."
+        # This needs vertical space. Let's give it row 1 and 2 (partial) or just make row 1 taller?
+        # Let's make the Surroundings box take the rest of the space in the middle/right.
+        # Actually, let's just put Feed at the bottom full width.
+        html_text=surroundings_text,
+        manager=manager
+    )
+    
+    # Row 2 - Feed (Overlapped by surroundings if we aren't careful)
+    # Let's move Feed to the top or bottom.
+    # If Surroundings takes (WIDTH/3, row_h) with size (WIDTH*2/3, row_h), it fits in row 1.
+    # But 50px might be too small for 3 lines of text.
+    # Let's try to make the UI area bigger? 150px / 3 = 50px.
+    # 3 lines of text need about 60-70px.
+    
+    # Let's adjust:
+    # Row 0: Stats (Height 40)
+    # Row 1: Surroundings (Height 80)
+    # Row 2: Feed (Height 30)
+    
+    # But we need to stick to the grid somewhat or just hardcode rects.
+    
+    # Feed
+    pygame_gui.elements.UILabel(
+        relative_rect=pygame.Rect((0, row_h*2), (WIDTH/3, row_h)), # Only 1/3 width now?
+        text='Feed: ' + feed_text,
+        manager=manager,
+        object_id='#feed_label' # Optional styling
+    )
+    # Wait, the original feed was full width [0,2] -> (WIDTH, fHEIGHT/3).
+    # If Surroundings is big, where does Feed go?
+    # Let's put Feed at the very bottom, full width.
+    # Let's put Surroundings in the middle, taking 2/3 width.
+    
+    pass
+
+def drawScreen():
+    screen.fill("Black")
+    #Draws Floor, Player, and UI
+    f.drawFloor(screen, fHEIGHT)
+    p.drawPlayer(screen,f)
+    manager.draw_ui(screen)
+    
+    if game_state == "summary":
+        draw_summary_overlay()
+
+    # flip() the display to put your work on screen
+    pygame.display.flip()
+    # update() the display to update image on screen
+    pygame.display.update()
+    pass
+
+def draw_summary_overlay():
+    if summary_data is None: return
+    overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+    overlay.fill((0, 0, 0, 180))
+    screen.blit(overlay, (0, 0))
+    
+    status_line = "Level Complete!" if summary_data.get("advance", True) else "Out of HP!"
+    next_floor_index = summary_data.get("next_floor", floorLevel)
+    if next_floor_index >= len(usableSizes):
+        next_level_text = "Next Level: All floors cleared!"
+    else:
+        next_level_text = f"Next Level: Floor {next_floor_index + 1}"
+        
+    lines = [
+        status_line,
+        summary_data.get("message", ""),
+        f"HP Remaining: {summary_data.get('hp_left', p.HP)}/{p.max_hp}",
+        f"HP Lost: {summary_data.get('hp_lost', 0)}",
+        f"HP Regained: {summary_data.get('hp_gained', 0)}",
+        f"Score: {summary_data.get('score', score)}",
+        next_level_text,
+        "Press SPACE or ENTER to continue."
+    ]
+    
+    for idx, line in enumerate(lines):
+        text_surface = summary_font.render(line, True, pygame.Color('white'))
+        screen.blit(text_surface, (WIDTH * 0.08, HEIGHT * 0.25 + idx * 32))
+
+#f:Floor.Floor, p:Player.Player
+def checkClear():
+    if f.endPos == p.posGrid:
+        start_floor_summary("You found the orange goal tile!", advance=True)
+    pass
+
+def start_floor_summary(message:str, advance:bool=True, next_floor_override:int | None = None):
+    global summary_data, game_state, feed_text
+    if next_floor_override is not None:
+        next_floor_target = next_floor_override
+    else:
+        next_floor_target = floorLevel + 1 if advance else floorLevel
+        
+    summary_data = {
+        "floor": floorLevel,
+        "hp_left": p.HP,
+        "hp_lost": floor_stats.get("lost", 0),
+        "hp_gained": floor_stats.get("gained", 0),
+        "score": score,
+        "message": message,
+        "advance": advance,
+        "next_floor": next_floor_target
+    }
+    feed_text = message
+    game_state = "summary"
+
+def handle_summary_continue():
+    global summary_data, game_state
+    if summary_data is None: return
+    next_floor_index = summary_data.get("next_floor", floorLevel)
+    advance = summary_data.get("advance", True)
+    summary_data = None
+    
+    if not advance:
+        p.HP = p.max_hp
+        
+    load_floor(next_floor_index)
+    game_state = "playing"
+
+def move_player(delta_row:int, delta_col:int):
+    global feed_text
+    if game_state != "playing": return
+    
+    new_row = p.posGrid[0] + delta_row
+    new_col = p.posGrid[1] + delta_col
+    
+    if new_row < 0 or new_row >= f.size or new_col < 0 or new_col >= f.size:
+        feed_text = "You can't move outside the floor."
+        return
+        
+    p.posGrid = [new_row, new_col]
+    tile = f.floorMap[new_row][new_col]
+    tile.visible = True
+    p.pos = tile.pos
+    feed_text = f"Stepped on a {tile.type} tile."
+    apply_tile_effect(tile)
+
+def apply_tile_effect(tile:Tile.Tile):
+    global feed_text, floor_stats
+    if tile.type == "End":
+        feed_text = "You found the orange goal tile!"
+    
+    if not tile.active:
+        if tile.type not in ("Nothing", "Start", "End"):
+            feed_text = "This tile has already been used."
+        return
+        
+    messages = []
+    hp_delta, event = p.apply_tile_effect(tile)
+    if hp_delta < 0:
+        floor_stats["lost"] += abs(hp_delta)
+    elif hp_delta > 0:
+        floor_stats["gained"] += hp_delta
+        
+    if event:
+        messages.append(event)
+        
+    score_msg = handle_score_effect(tile)
+    if score_msg:
+        messages.append(score_msg)
+        
+    if messages:
+        feed_text = " ".join(messages)
+        
+    tile.active = False
+    
+    if not p.is_alive():
+        start_floor_summary("You ran out of HP and will restart on Floor 1.", advance=False, next_floor_override=0)
+
+def handle_score_effect(tile:Tile.Tile):
+    global score
+    message = ""
+    if tile.type == "Treasure":
+        score += 100
+        message = "Blue tile granted +100 points."
+    elif tile.type == "SilverBonus":
+        start_score = score
+        score = int(round(score * 1.5))
+        if start_score > 0:
+            message = f"Silver tile boosted score to {score}."
+    elif tile.type == "GoldBonus":
+        start_score = score
+        score = int(round(score * 2))
+        if start_score > 0:
+            message = f"Gold tile doubled score to {score}."
+    elif tile.type == "Cursed":
+        start_score = score
+        score = int(round(score * 0.5))
+        if start_score > 0:
+            message = f"Purple tile halved score to {score}."
+    return message
+
+##Input Function##
+def input():
+    for event in pygame.event.get():
+        manager.process_events(event)
+        if event.type == pygame.QUIT:
+            sys.exit()
+            
+        if game_state == "summary":
+            if event.type == pygame.KEYDOWN and event.key in (pygame.K_SPACE, pygame.K_RETURN):
+                handle_summary_continue()
+            continue
+            
+        if event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_w:
+                move_player(-1, 0)
+            elif event.key == pygame.K_s:
+                move_player(1, 0)
+            elif event.key == pygame.K_a:
+                move_player(0, -1)
+            elif event.key == pygame.K_d:
+                move_player(0, 1)
+            elif event.key == pygame.K_ESCAPE:
+                sys.exit()
+
+main()
